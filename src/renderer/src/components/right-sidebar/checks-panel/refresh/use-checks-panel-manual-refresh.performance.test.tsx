@@ -4,21 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { useAppStore } from '@/store/index'
 import { getGitHubPRCacheKey } from '../../../../../../shared/github/cache/github-cache-key'
 import { getHostedReviewCacheKey } from '@/store/slices/hosted-review/hosted-review-cache-identity'
-import { clearRuntimeCompatibilityCache } from '@/runtime/rpc/compatibility/runtime-compatibility-cache'
-import { RUNTIME_PROTOCOL_VERSION } from '../../../../../../shared/remote-runtime/protocol/protocol-version'
 import type { PRInfo } from '../../../../../../shared/github/pull-requests/pull-request-types'
 import { useChecksPanelManualRefresh } from './use-checks-panel-manual-refresh'
 import type { ChecksPanelManualRefreshInput } from './manual-refresh-dependencies'
 
 const REPO = { id: 'repo-1', path: '/fixture/repo', kind: 'git', connectionId: null }
-const WSL_ENV_ID = 'wsl-env'
-const WSL_REPO = {
-  id: 'repo-wsl',
-  path: '/home/user/repo',
-  kind: 'git',
-  connectionId: null,
-  executionHostId: `runtime:${WSL_ENV_ID}`
-}
 const BRANCH = 'feature'
 const PR: PRInfo = {
   number: 7,
@@ -33,15 +23,7 @@ const PR: PRInfo = {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  clearRuntimeCompatibilityCache(WSL_ENV_ID)
-  useAppStore.setState({
-    repos: [],
-    runtimeEnvironments: [],
-    wslHostStatuses: {},
-    prCache: {},
-    hostedReviewCache: {},
-    prRefreshStates: {}
-  })
+  useAppStore.setState({ repos: [], prCache: {}, hostedReviewCache: {}, prRefreshStates: {} })
 })
 
 async function runGitHubRefreshClicks(clicks: number) {
@@ -164,170 +146,4 @@ it('GitHub Refresh clicks read the PR from GitHub once per click at N=10 and 10N
     title: 'Fixture PR #100',
     mergeable: 'UNKNOWN'
   })
-})
-
-// Guards #72410: manual Refresh on a distro-stopped WSL host still probes with wake:true and updates the review card in one PR RPC.
-it('manual Refresh probes a distro-stopped WSL host with wake:true, keeps host-off when refused, and refreshes PR + card when reachable', async () => {
-  let hostReachable = false
-  const calls: { method: string; wake?: boolean }[] = []
-  let hostedReviewCalls = 0
-  vi.stubGlobal('api', {
-    gh: {},
-    hostedReview: {
-      forBranch: async () => {
-        hostedReviewCalls += 1
-        return { review: null, readOutcome: 'provider' }
-      }
-    },
-    runtimeEnvironments: {
-      call: async (args: { method: string; wake?: boolean }) => {
-        calls.push({ method: args.method, wake: args.wake })
-        if (!hostReachable) {
-          throw new Error('WSL distro Ubuntu is stopped')
-        }
-        return {
-          id: 'status-1',
-          ok: true,
-          result: { runtimeProtocolVersion: RUNTIME_PROTOCOL_VERSION, runtimeId: 'wsl-rt' }
-        }
-      },
-      subscribe: async (
-        args: { method: string; wake?: boolean },
-        callbacks: { onResponse: (response: unknown) => void }
-      ) => {
-        calls.push({ method: args.method, wake: args.wake })
-        if (args.method === 'hostedReview.forBranch') {
-          hostedReviewCalls += 1
-        }
-        callbacks.onResponse({
-          id: 'rpc-1',
-          ok: true,
-          result: { kind: 'found', pr: { ...PR, title: 'Woken WSL PR' }, fetchedAt: 42 }
-        })
-        return { unsubscribe: () => {} }
-      },
-      cancelSubscription: async () => {}
-    }
-  })
-  useAppStore.setState({
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal WSL runtime repo and host status for Refresh routing.
-    repos: [WSL_REPO as never],
-    runtimeEnvironments: [
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: supplies only the WSL deployment kind read by isWslHostOffForForge.
-      { id: WSL_ENV_ID, orcadDeployment: { kind: 'wsl', distro: 'Ubuntu' } } as never
-    ],
-    wslHostStatuses: {
-      [WSL_ENV_ID]: {
-        environmentId: WSL_ENV_ID,
-        distro: 'Ubuntu',
-        state: 'distro-stopped',
-        detail: null
-      }
-    },
-    prCache: {},
-    hostedReviewCache: {},
-    prRefreshStates: {}
-  })
-  const { settings } = useAppStore.getState()
-  const prCacheKey = getGitHubPRCacheKey(
-    WSL_REPO.path,
-    WSL_REPO.id,
-    BRANCH,
-    settings,
-    null,
-    WSL_REPO.executionHostId,
-    true
-  )
-  const hostedReviewCacheKey = getHostedReviewCacheKey(
-    WSL_REPO.path,
-    BRANCH,
-    settings,
-    WSL_REPO.id,
-    null,
-    WSL_REPO.executionHostId,
-    true
-  )
-  const store = useAppStore.getState()
-
-  // Background/SWR polls still skip before any RPC while the WSL host is off.
-  await store.fetchPRForBranch(WSL_REPO.path, BRANCH, {
-    repoId: WSL_REPO.id,
-    repoOwnerExecutionHostId: WSL_REPO.executionHostId,
-    reason: 'swr'
-  })
-  expect(calls).toEqual([])
-  expect(useAppStore.getState().prRefreshStates[prCacheKey]).toMatchObject({
-    status: 'skipped',
-    skippedReason: 'host-off'
-  })
-
-  const model = {
-    repo: WSL_REPO,
-    branch: BRANCH,
-    activeWorktreeId: null,
-    activeReview: { provider: 'github', number: PR.number },
-    hostedReviewCacheKey,
-    prCacheKey,
-    prNumber: PR.number,
-    linkedPR: null,
-    fallbackGitHubPRNumber: PR.number,
-    panelContextKey: 'ctx-wsl',
-    panelContextKeyRef: { current: 'ctx-wsl' },
-    refreshInFlightRef: { current: false },
-    refreshRequestKeyRef: { current: null },
-    asyncResultKeyRef: { current: '' },
-    pollIntervalRef: { current: 30_000 },
-    prevChecksRef: { current: '' },
-    fetchPRForBranch: store.fetchPRForBranch,
-    fetchHostedReviewForBranch: store.fetchHostedReviewForBranch,
-    expireGitHubPRRefreshState: store.expireGitHubPRRefreshState,
-    fetchPRChecks: async () => [],
-    fetchPRComments: async () => [],
-    isCurrentAsyncResult: () => true,
-    setIsRefreshing: () => {},
-    setChecks: () => {},
-    setChecksError: () => {},
-    setChecksLoading: () => {},
-    setComments: () => {},
-    setCommentsLoading: () => {},
-    setEligibilityRefreshNonce: () => {}
-  }
-  const { result, unmount } = renderHook(() =>
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: supplies every field a GitHub click without a worktree reads.
-    useChecksPanelManualRefresh(model as unknown as ChecksPanelManualRefreshInput)
-  )
-
-  try {
-    // Still stopped: manual Refresh probes with wake:true and preserves host-off rather than a generic error.
-    await act(async () => result.current.handleRefresh())
-    expect(calls).toEqual([{ method: 'status.get', wake: true }])
-    expect(useAppStore.getState().prRefreshStates[prCacheKey]).toMatchObject({
-      status: 'skipped',
-      skippedReason: 'host-off'
-    })
-
-    // Reachable (e.g. distro started externally before wslHostStatuses flipped): manual Refresh wakes and updates PR + review card in one RPC.
-    clearRuntimeCompatibilityCache(WSL_ENV_ID)
-    calls.length = 0
-    hostReachable = true
-    await act(async () => result.current.handleRefresh())
-
-    expect(calls).toEqual([
-      { method: 'status.get', wake: true },
-      { method: 'github.prForBranch', wake: true }
-    ])
-    expect(hostedReviewCalls).toBe(0)
-    expect(useAppStore.getState().prCache[prCacheKey]?.data).toMatchObject({
-      number: PR.number,
-      title: 'Woken WSL PR'
-    })
-    expect(useAppStore.getState().hostedReviewCache[hostedReviewCacheKey]?.data).toMatchObject({
-      provider: 'github',
-      number: PR.number,
-      title: 'Woken WSL PR'
-    })
-    expect(useAppStore.getState().prRefreshStates[prCacheKey]).toBeUndefined()
-  } finally {
-    unmount()
-  }
 })

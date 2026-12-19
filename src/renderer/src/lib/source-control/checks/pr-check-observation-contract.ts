@@ -10,7 +10,10 @@ import { GITHUB_COMPLETE_PR_CHECK_OBSERVATION_CAPABILITY } from '../../../../../
 import { lastVerifiedRuntimeStatus } from '../../../../../shared/remote-runtime/host-status/runtime-host-status'
 import { readLocalRuntimeCapabilitiesOrUnknown } from '../../../runtime/hosts/capabilities/local-runtime-capabilities'
 import { getRuntimeEnvironmentRevision } from '../../../runtime/rpc/environment-revisions/runtime-environment-revision'
-import { getRuntimeEnvironmentConnectionGeneration } from '../../../store/slices/runtime-status/runtime-status-connection-generation'
+import {
+  fencedRuntimeConnectionGeneration,
+  getRuntimeEnvironmentConnectionGeneration
+} from '../../../store/slices/runtime-status/runtime-status-connection-generation'
 
 export function capturePRCheckContract(
   readStatuses: () => RuntimeStatuses,
@@ -48,13 +51,26 @@ export function capturePRCheckContract(
     const now = read()
     return now.epoch === captured.epoch && now.complete === captured.complete
   }
+  let heldGeneration = captured.generation
+  let provenRuntimeId: string | undefined
   const sourceCurrent = () => {
     const now = read()
-    return (
-      now.revision === captured.revision &&
-      now.generation === captured.generation &&
-      (!captured.runtimeId || now.runtimeId === captured.runtimeId)
-    )
+    if (now.revision !== captured.revision) {
+      return false
+    }
+    if (now.generation !== heldGeneration && target.kind === 'environment') {
+      const held = fencedRuntimeConnectionGeneration(
+        target.environmentId,
+        heldGeneration ?? 0,
+        provenRuntimeId
+      )
+      if (held === null) {
+        return false
+      }
+      heldGeneration = held
+    }
+    const runtimeId = provenRuntimeId ?? captured.runtimeId
+    return !runtimeId || now.runtimeId === runtimeId
   }
   const runtimeOptions =
     target.kind === 'environment'
@@ -87,7 +103,16 @@ export function capturePRCheckContract(
       }
     },
     rpcOptions: optionsFor(current),
-    sourceRpcOptions: optionsFor(sourceCurrent)
+    sourceRpcOptions: optionsFor(sourceCurrent),
+    // A read the user's click may wake: the host answers as a new runtime, so pin only the pairing
+    // and hold to the runtime its reply proves (proveSourceRuntime) instead of the one before the stop.
+    wakeSourceRpcOptions:
+      target.kind === 'environment'
+        ? { expectedEnvironmentPairingRevision: captured.revision }
+        : {},
+    proveSourceRuntime: (runtimeId: string | undefined) => {
+      provenRuntimeId = runtimeId
+    }
   }
 }
 

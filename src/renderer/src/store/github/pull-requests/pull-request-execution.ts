@@ -20,7 +20,7 @@ import {
 } from '../../../../../shared/github/pull-requests/refresh/pull-request-for-branch-outcome'
 import { isPRRevalidationOnly } from '../../../../../shared/github/pull-requests/refresh/pull-request-refresh-types'
 import { getRepoExecutionHostId } from '../../../../../shared/execution-host/execution-host'
-import { callRuntimeRpc } from '../../../runtime/rpc/calls/runtime-rpc-call'
+import { callRuntimeRpcResponse } from '../../../runtime/rpc/calls/runtime-rpc-call'
 import { inflightPRRequests, prRequestGenerations } from '../requests/request-coordination'
 import { getRuntimeRepoTarget } from '../repositories/repository-routing'
 import {
@@ -111,7 +111,7 @@ export function startPullRequestLookup(args: {
           : undefined
       let transportFailed = false
       const response = runtimeRepo
-        ? callRuntimeRpc<PRSnapshotReply | PRInfo | null>(
+        ? callRuntimeRpcResponse<PRSnapshotReply | PRInfo | null>(
             runtimeRepo.target,
             'github.prForBranch',
             {
@@ -134,10 +134,13 @@ export function startPullRequestLookup(args: {
                 ? { fallbackPRNumber, acceptMergedFallbackPR: fallbackPRSource !== null }
                 : {})
             },
-            { ...prReadRpcOptions(options), ...checkContract.sourceRpcOptions }
-          ).then((result) =>
-            isPRRevalidationOnly(result) ? result : normalizeGitHubPRForBranchOutcome(result)
-          )
+            prReadRpcOptions(options, checkContract)
+          ).then(({ result, _meta }) => {
+            if (options?.userRefresh === true) {
+              checkContract.proveSourceRuntime(_meta.runtimeId)
+            }
+            return isPRRevalidationOnly(result) ? result : normalizeGitHubPRForBranchOutcome(result)
+          })
         : (async () => {
             const candidate: GitHubPRRefreshCandidate = {
               repoId: repoId ?? '',

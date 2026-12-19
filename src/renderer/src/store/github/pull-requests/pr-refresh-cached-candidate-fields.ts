@@ -2,6 +2,7 @@ import type { GitHubSlice } from '../github-slice-contract'
 import type { PRInfo } from '../../../../../shared/github/pull-requests/pull-request-types'
 import type { GitHubPRRefreshCandidate } from '../../../../../shared/github/pull-requests/refresh/pull-request-refresh-types'
 import type { CacheEntry } from '../cache/cache-model'
+import type { PRCheckContract } from '@/lib/source-control/checks/pr-check-observation-contract'
 
 /** What a PR refresh candidate tells main about the cached answer it may keep. */
 export function cachedPRCandidateFields(
@@ -28,12 +29,17 @@ export function cachedPRCandidateFields(
 }
 
 /** The PR read's transport options; a refresh timer's read or retry goes out as background. */
-export function prReadRpcOptions(options: Parameters<GitHubSlice['fetchPRForBranch']>[2]) {
+export function prReadRpcOptions(
+  options: Parameters<GitHubSlice['fetchPRForBranch']>[2],
+  contract: Pick<PRCheckContract, 'sourceRpcOptions' | 'wakeSourceRpcOptions'>
+) {
   return {
     timeoutMs: 30_000,
     signal: options?.signal,
     background: options?.background === true,
-    ...(options?.userRefresh === true ? { wake: true as const } : {})
+    ...(options?.userRefresh === true
+      ? { wake: true as const, ...contract.wakeSourceRpcOptions }
+      : contract.sourceRpcOptions)
   }
 }
 

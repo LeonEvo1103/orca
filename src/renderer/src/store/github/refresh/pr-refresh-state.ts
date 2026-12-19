@@ -20,7 +20,10 @@ export type PRRefreshState = {
 
 /** A direct reply's settlement: a failure replaces the key's state; an answer drops only a failure older than its read. */
 export function withDirectPRRefreshSettlement<
-  S extends { prRefreshStates: Record<string, PRRefreshState> }
+  S extends {
+    prRefreshStates: Record<string, PRRefreshState>
+    prRefreshSequences: Record<string, number>
+  }
 >(
   s: S,
   cacheKey: string,
@@ -36,6 +39,7 @@ export function withDirectPRRefreshSettlement<
     current !== undefined &&
     (current.updatedAt < requestStartedAt ||
       (startedToken != null &&
+        (s.prRefreshSequences[cacheKey] ?? 0) === startedToken.sequence &&
         current.status === startedToken.status &&
         current.updatedAt === startedToken.updatedAt))
   if (outcome.kind !== 'upstream-error' && (!clearable || !predatesRequest)) {

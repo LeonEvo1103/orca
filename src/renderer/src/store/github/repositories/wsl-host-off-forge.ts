@@ -61,7 +61,10 @@ export function shouldSkipOffWslForge(
 
 /** Preserves host-off when a manual Refresh transport failure leaves the WSL host off. */
 export function settleDirectPRRefresh(
-  state: Pick<AppState, 'prRefreshStates' | 'runtimeEnvironments' | 'wslHostStatuses'>,
+  state: Pick<
+    AppState,
+    'prRefreshStates' | 'prRefreshSequences' | 'runtimeEnvironments' | 'wslHostStatuses'
+  >,
   request: {
     cacheKey: string
     requestStartedAt: number
