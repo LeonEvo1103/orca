@@ -70,7 +70,15 @@ function recordRuntime(runtimeId: string) {
 }
 
 // The distro ran as runtime-old, was stopped, and the store still says distro-stopped.
-function seedStoppedWslHost(host: { restarted: boolean }) {
+// stored: the runtime the window records before the click; recordsOnWake: whether the wake's
+// status snapshot lands before the PR reply (orders A, B and C); movesTo: a runtime the host moves
+// to while the PR read is in flight.
+function seedStoppedWslHost(host: {
+  restarted: boolean
+  stored?: string | null
+  recordsOnWake?: boolean
+  movesTo?: string
+}) {
   const calls: { method: string; wake?: boolean }[] = []
   let hostedReviewCalls = 0
   vi.stubGlobal('api', {
@@ -88,7 +96,9 @@ function seedStoppedWslHost(host: { restarted: boolean }) {
           throw new Error('WSL distro Ubuntu is stopped')
         }
         // The click's own wake reaches a distro started again: a new runtime answers.
-        recordRuntime('runtime-new')
+        if (host.recordsOnWake !== false) {
+          recordRuntime('runtime-new')
+        }
         return {
           id: 'status-1',
           ok: true,
@@ -101,6 +111,9 @@ function seedStoppedWslHost(host: { restarted: boolean }) {
         callbacks: { onResponse: (response: unknown) => void }
       ) => {
         calls.push({ method: args.method, wake: args.wake })
+        if (host.movesTo) {
+          recordRuntime(host.movesTo)
+        }
         // Main refuses a call pinned to a runtime that is no longer the host's.
         if (
           args.expectedEnvironmentRuntimeId !== undefined &&
@@ -125,7 +138,10 @@ function seedStoppedWslHost(host: { restarted: boolean }) {
       cancelSubscription: async () => {}
     }
   })
-  recordRuntime('runtime-old')
+  const stored = host.stored === undefined ? 'runtime-old' : host.stored
+  if (stored !== null) {
+    recordRuntime(stored)
+  }
   useAppStore.setState({
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal WSL runtime repo for Refresh routing.
     repos: [REPO as never],
@@ -227,27 +243,44 @@ it('a still-stopped WSL distro: polls send nothing, a click probes without booti
   }
 })
 
-it('the first click on a WSL distro restarted as a new runtime updates the PR and review card', async () => {
-  const { calls, hostedReviewCalls, prCacheKey, hostedReviewCacheKey, hook, poll } =
-    seedStoppedWslHost({ restarted: true })
+it.each([
+  ['the wake status lands first', { stored: 'runtime-old', recordsOnWake: true }],
+  ['the store still holds the old runtime', { stored: 'runtime-old', recordsOnWake: false }],
+  ['the store holds no runtime yet', { stored: null, recordsOnWake: false }]
+])(
+  'the first click on a WSL distro restarted as a new runtime updates the PR and review card when %s',
+  async (_order, order) => {
+    const { calls, hostedReviewCalls, prCacheKey, hostedReviewCacheKey, hook, poll } =
+      seedStoppedWslHost({ restarted: true, ...order })
+    try {
+      await poll()
+      expect(calls).toEqual([])
+      await act(async () => hook.result.current.handleRefresh())
+      expect(calls).toEqual([
+        { method: 'status.get', wake: true },
+        { method: 'github.prForBranch', wake: true }
+      ])
+      expect(hostedReviewCalls()).toBe(0)
+      expect(useAppStore.getState().prCache[prCacheKey]?.data).toMatchObject({
+        title: 'Woken WSL PR'
+      })
+      expect(useAppStore.getState().hostedReviewCache[hostedReviewCacheKey]?.data).toMatchObject({
+        provider: 'github',
+        number: PR.number,
+        title: 'Woken WSL PR'
+      })
+      expect(useAppStore.getState().prRefreshStates[prCacheKey]).toBeUndefined()
+    } finally {
+      hook.unmount()
+    }
+  }
+)
+
+it('a click whose reply proves a runtime the host has since left keeps the PR unchanged', async () => {
+  const { prCacheKey, hook } = seedStoppedWslHost({ restarted: true, movesTo: 'runtime-other' })
   try {
-    await poll()
-    expect(calls).toEqual([])
     await act(async () => hook.result.current.handleRefresh())
-    expect(calls).toEqual([
-      { method: 'status.get', wake: true },
-      { method: 'github.prForBranch', wake: true }
-    ])
-    expect(hostedReviewCalls()).toBe(0)
-    expect(useAppStore.getState().prCache[prCacheKey]?.data).toMatchObject({
-      title: 'Woken WSL PR'
-    })
-    expect(useAppStore.getState().hostedReviewCache[hostedReviewCacheKey]?.data).toMatchObject({
-      provider: 'github',
-      number: PR.number,
-      title: 'Woken WSL PR'
-    })
-    expect(useAppStore.getState().prRefreshStates[prCacheKey]).toBeUndefined()
+    expect(useAppStore.getState().prCache[prCacheKey]?.data).toBeUndefined()
   } finally {
     hook.unmount()
   }

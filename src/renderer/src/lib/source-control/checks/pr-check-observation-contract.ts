@@ -69,8 +69,10 @@ export function capturePRCheckContract(
       }
       heldGeneration = held
     }
-    const runtimeId = provenRuntimeId ?? captured.runtimeId
-    return !runtimeId || now.runtimeId === runtimeId
+    // A proven reply holds by its pairing and fenced generation alone, as the import guard does.
+    return (
+      provenRuntimeId !== undefined || !captured.runtimeId || now.runtimeId === captured.runtimeId
+    )
   }
   const runtimeOptions =
     target.kind === 'environment'
