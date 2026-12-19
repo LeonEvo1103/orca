@@ -5,9 +5,14 @@
  * calls proceed (or fail) as usual.
  */
 import { isWslHostRuntimeEnvironment } from '../../../../../shared/remote-runtime/host-catalog/runtime-environments'
+import type { PRRefreshOutcome } from '../../../../../shared/github/pull-requests/refresh/pull-request-refresh-types'
 import type { WslHostStatus } from '../../../../../shared/remote-runtime/wsl-hosts/wsl-host-types'
 import type { AppState } from '../../types'
-import type { PRRefreshState } from '../refresh/pr-refresh-state'
+import {
+  withDirectPRRefreshSettlement,
+  type PRRefreshState,
+  type PRRefreshStateClearToken
+} from '../refresh/pr-refresh-state'
 
 export function isWslHostOffForForge(
   // Partial: narrowed store snapshots may omit either slice.
@@ -43,4 +48,36 @@ export function withForgeHostOffSkip(
       }
     }
   }
+}
+
+/** Explicit user Refresh still probes main so an externally started or just-reconnected WSL distro can answer. */
+export function shouldSkipOffWslForge(
+  state: Partial<Pick<AppState, 'runtimeEnvironments' | 'wslHostStatuses'>>,
+  environmentId: string | undefined,
+  userRefresh: boolean | undefined
+): boolean {
+  return Boolean(environmentId && !userRefresh && isWslHostOffForForge(state, environmentId))
+}
+
+/** Preserves host-off when a manual Refresh transport failure leaves the WSL host off. */
+export function settleDirectPRRefresh(
+  state: Pick<AppState, 'prRefreshStates' | 'runtimeEnvironments' | 'wslHostStatuses'>,
+  request: {
+    cacheKey: string
+    requestStartedAt: number
+    requestStartedPRRefreshToken: PRRefreshStateClearToken | null
+  },
+  outcome: PRRefreshOutcome,
+  transportFailedEnvId?: string
+): Pick<AppState, 'prRefreshStates'> {
+  if (transportFailedEnvId && isWslHostOffForForge(state, transportFailedEnvId)) {
+    return withForgeHostOffSkip(state.prRefreshStates, request.cacheKey)
+  }
+  return withDirectPRRefreshSettlement(
+    state,
+    request.cacheKey,
+    outcome,
+    request.requestStartedAt,
+    request.requestStartedPRRefreshToken
+  )
 }

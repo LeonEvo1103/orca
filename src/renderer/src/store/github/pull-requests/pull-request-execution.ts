@@ -8,10 +8,7 @@ import type { GitHubSlice } from '../github-slice-contract'
 import type { Repo } from '../../../../../shared/repository/repo-types'
 import type { PRInfo } from '../../../../../shared/github/pull-requests/pull-request-types'
 import type { CacheEntry, GitHubPRFallbackSource } from '../cache/cache-model'
-import {
-  withDirectPRRefreshSettlement,
-  type PRRefreshStateClearToken
-} from '../refresh/pr-refresh-state'
+import type { PRRefreshStateClearToken } from '../refresh/pr-refresh-state'
 
 import type {
   GitHubPRRefreshCandidate,
@@ -26,7 +23,11 @@ import { getRepoExecutionHostId } from '../../../../../shared/execution-host/exe
 import { callRuntimeRpc } from '../../../runtime/rpc/calls/runtime-rpc-call'
 import { inflightPRRequests, prRequestGenerations } from '../requests/request-coordination'
 import { getRuntimeRepoTarget } from '../repositories/repository-routing'
-import { isWslHostOffForForge, withForgeHostOffSkip } from '../repositories/wsl-host-off-forge'
+import {
+  settleDirectPRRefresh,
+  shouldSkipOffWslForge,
+  withForgeHostOffSkip
+} from '../repositories/wsl-host-off-forge'
 import {
   cachedPRCandidateFields,
   prReadRpcOptions,
@@ -85,7 +86,8 @@ export function startPullRequestLookup(args: {
   const request = (async () => {
     try {
       const runtimeRepo = getRuntimeRepoTarget(get(), { repoId, repoPath }, requestTarget)
-      if (runtimeRepo && isWslHostOffForForge(get(), runtimeRepo.target.environmentId)) {
+      const envId = runtimeRepo?.target.environmentId
+      if (shouldSkipOffWslForge(get(), envId, options?.userRefresh)) {
         if (prRequestGenerations.get(cacheKey) === generation) {
           set((s) => withForgeHostOffSkip(s.prRefreshStates, cacheKey))
         }
@@ -191,7 +193,7 @@ export function startPullRequestLookup(args: {
         (outcome.kind !== 'upstream-error' ||
           (transportFailed ? options?.userRefresh === true : runtimeRepo))
       ) {
-        set((s) => withDirectPRRefreshSettlement(s, cacheKey, outcome, requestStartedAt))
+        set((s) => settleDirectPRRefresh(s, args, outcome, transportFailed ? envId : undefined))
       }
       if (outcome.kind === 'upstream-error') {
         return cached?.data ?? null

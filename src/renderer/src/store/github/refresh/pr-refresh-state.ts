@@ -25,13 +25,20 @@ export function withDirectPRRefreshSettlement<
   s: S,
   cacheKey: string,
   outcome: PRRefreshOutcome,
-  requestStartedAt: number
+  requestStartedAt: number,
+  startedToken?: PRRefreshStateClearToken | null
 ): S | Pick<S, 'prRefreshStates'> {
   const current = s.prRefreshStates[cacheKey]
-  if (
-    outcome.kind !== 'upstream-error' &&
-    (current?.status !== 'error' || current.updatedAt >= requestStartedAt)
-  ) {
+  const clearable =
+    current?.status === 'error' ||
+    (current?.status === 'skipped' && current.skippedReason === 'host-off')
+  const predatesRequest =
+    current !== undefined &&
+    (current.updatedAt < requestStartedAt ||
+      (startedToken != null &&
+        current.status === startedToken.status &&
+        current.updatedAt === startedToken.updatedAt))
+  if (outcome.kind !== 'upstream-error' && (!clearable || !predatesRequest)) {
     return s
   }
   const prRefreshStates = { ...s.prRefreshStates }

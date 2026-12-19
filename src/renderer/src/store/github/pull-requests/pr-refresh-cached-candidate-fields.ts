@@ -29,7 +29,12 @@ export function cachedPRCandidateFields(
 
 /** The PR read's transport options; a refresh timer's read or retry goes out as background. */
 export function prReadRpcOptions(options: Parameters<GitHubSlice['fetchPRForBranch']>[2]) {
-  return { timeoutMs: 30_000, signal: options?.signal, background: options?.background === true }
+  return {
+    timeoutMs: 30_000,
+    signal: options?.signal,
+    background: options?.background === true,
+    ...(options?.userRefresh === true ? { wake: true as const } : {})
+  }
 }
 
 /** A branch-scoped refetch of the same refresh, keeping its reason, user act and background tag. */
